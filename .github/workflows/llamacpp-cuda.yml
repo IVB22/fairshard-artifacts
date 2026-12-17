@@ -1,0 +1,50 @@
+# Build the CUDA llama-cpp-python wheel FairShard providers run, and publish it as a release (public CI: no cost).
+# Integrity is enforced by FairShard's signed release manifest (SHA-256 + size), not by this repository.
+name: llama.cpp CUDA wheel
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/llamacpp-cuda.yml"
+      - "scripts/install_llamacpp.sh"
+
+permissions:
+  contents: write
+
+env:
+  LLAMA_CPP_PYTHON_VERSION: "0.3.38"
+  CUDA_ARCHS: "75;86;89;120"
+  TAG: "llama-cpp-python-0.3.38-cuda12.8"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (the CUDA image and the build are large)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+      - name: Build the wheel in nvidia/cuda:12.8.1-devel (no GPU here, so build only)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e FAIRSHARD_LLAMACPP_CUDA=1 -e CUDA_ARCHS -e BUILD_ONLY=1 -e WHEEL_DIR=/src/wheels \
+            -e LLAMA_CPP_PYTHON_VERSION -e CMAKE_BUILD_PARALLEL_LEVEL=4 -e DEBIAN_FRONTEND=noninteractive \
+            nvidia/cuda:12.8.1-devel-ubuntu24.04 bash -c '
+              for try in 1 2 3; do
+                apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 python3-venv python3-dev git cmake build-essential > /dev/null && break
+                echo "apt attempt $try failed; retrying"; sleep 60
+              done &&
+              python3 -m venv /tmp/v && . /tmp/v/bin/activate && bash scripts/install_llamacpp.sh'
+          sudo chown -R "$(id -u)" wheels
+          cd wheels/cuda && sha256sum *.whl | tee SHA256SUMS && ls -la
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" \
+            --notes "llama-cpp-python $LLAMA_CPP_PYTHON_VERSION, CUDA 12.8, sm $CUDA_ARCHS, portable CPU code. Verify against the FairShard signed release manifest."
+          gh release upload "$TAG" wheels/cuda/*.whl wheels/cuda/SHA256SUMS --clobber
