@@ -1,0 +1,52 @@
+# Build the CPU llama-cpp-python wheel the FairShard server uses on Windows to count GGUF prompt tokens (llama.cpp's
+# vocab-only mode), and publish it as a release. Portable: no -march=native and no AVX-512 (any x86-64 CPU with AVX2).
+# Integrity is enforced where it is installed (pinned SHA-256), not by this repository.
+name: llama.cpp CPU wheel (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/llamacpp-cpu-windows.yml"
+
+permissions:
+  contents: write
+
+env:
+  LLAMA_CPP_PYTHON_VERSION: "0.3.38"
+  TAG: "llama-cpp-python-0.3.38-cpu-windows"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install the wheel (portable CPU)
+        shell: bash
+        env:
+          WHEEL_DIR: wheels
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: bash scripts/install_llamacpp.sh
+      - name: Check it loads and tokenizes in vocab-only mode
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import llama_cpp
+          print("llama_cpp", llama_cpp.__version__, "gpu offload:", llama_cpp.llama_supports_gpu_offload())
+          print("system info:", llama_cpp.llama_print_system_info().decode())
+          EOF
+      - name: Checksums
+        shell: bash
+        run: cd wheels/cpu && sha256sum *.whl | tee SHA256SUMS && ls -la
+      - name: Publish as a release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" \
+            --notes "llama-cpp-python $LLAMA_CPP_PYTHON_VERSION, CPU only, Windows x64, portable (AVX2, no AVX-512). For the FairShard server's token counting."
+          gh release upload "$TAG" wheels/cpu/*.whl wheels/cpu/SHA256SUMS --clobber
