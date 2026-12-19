@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/llamacpp-cuda.yml"
       - "scripts/install_llamacpp.sh"
+      - "scripts/patch_llamacpp_rpc.py"
 
 permissions:
   contents: write
@@ -15,7 +16,9 @@ permissions:
 env:
   LLAMA_CPP_PYTHON_VERSION: "0.3.38"
   CUDA_ARCHS: "75;86;89;120"
-  TAG: "llama-cpp-python-0.3.38-cuda12.8"
+  # ADR-030: with llama.cpp RPC over Unix sockets (one model across machines). A new tag: the earlier wheel stays
+  # published unchanged for the releases that pin it.
+  TAG: "llama-cpp-python-0.3.38-rpc-cuda12.8"
 
 jobs:
   build:
@@ -40,11 +43,11 @@ jobs:
               done &&
               python3 -m venv /tmp/v && . /tmp/v/bin/activate && bash scripts/install_llamacpp.sh'
           sudo chown -R "$(id -u)" wheels
-          cd wheels/cuda && sha256sum *.whl | tee SHA256SUMS && ls -la
+          cd wheels/cuda-rpc && sha256sum *.whl | tee SHA256SUMS && ls -la
       - name: Publish as a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" \
-            --notes "llama-cpp-python $LLAMA_CPP_PYTHON_VERSION, CUDA 12.8, sm $CUDA_ARCHS, portable CPU code. Verify against the FairShard signed release manifest."
-          gh release upload "$TAG" wheels/cuda/*.whl wheels/cuda/SHA256SUMS --clobber
+            --notes "llama-cpp-python $LLAMA_CPP_PYTHON_VERSION, CUDA 12.8, sm $CUDA_ARCHS, portable CPU code, RPC over Unix sockets (patched). Verify against the FairShard signed release manifest."
+          gh release upload "$TAG" wheels/cuda-rpc/*.whl wheels/cuda-rpc/SHA256SUMS --clobber
