@@ -9,6 +9,12 @@ other machines of a split over the private mesh (ADR-030). TCP endpoints behave 
 The patch also exports ggml_backend_rpc_unix_sockets() (returns 1 where Unix sockets work), so FairShard can tell a
 patched build from any other (shared/inference/llamacpp_rpc.py).
 
+The server's tensor cache (a lender's layers seen before, filed under the FNV-1a hash of their bytes) is made safe to
+fill and to trust (FairShard 0.3.5): a layer is written whole under a temporary name and then renamed, so a write cut
+short (a full disk, a file-size limit, a stop mid-write) is never filed under a hash; a cached layer is used only if
+its bytes still hash to its name; and ggml_backend_rpc_tensor_hash() is exported, so a lender can fill its cache from
+its own verified copy of the model and the head sends only hashes over the network.
+
 Every replacement must match exactly once, so a change in the pinned source fails the build instead of producing a
 half-patched library. Running it twice is a no-op.
   python scripts/ci/patch_llamacpp_rpc.py <llama-cpp-python source dir>"""
@@ -25,7 +31,9 @@ EDITS = {
         "GGML_BACKEND_API ggml_backend_reg_t ggml_backend_rpc_add_server(const char * endpoint);\n",
         "GGML_BACKEND_API ggml_backend_reg_t ggml_backend_rpc_add_server(const char * endpoint);\n"
         f"// {MARKER}: 1 where an endpoint may be \"unix:/path\" (a filesystem Unix socket)\n"
-        "GGML_BACKEND_API int ggml_backend_rpc_unix_sockets(void);\n",
+        "GGML_BACKEND_API int ggml_backend_rpc_unix_sockets(void);\n"
+        "// the name a server's tensor cache files a layer under: FNV-1a 64 of its bytes\n"
+        "GGML_BACKEND_API uint64_t ggml_backend_rpc_tensor_hash(const void * data, size_t size);\n",
     )],
     RPC: [(
         "static bool parse_endpoint(const std::string & endpoint, std::string & host, int & port) {\n",
@@ -48,7 +56,51 @@ EDITS = {
         "    return 1;\n"
         "#endif\n"
         "}\n\n"
+        f"uint64_t ggml_backend_rpc_tensor_hash(const void * data, size_t size) {{  // {MARKER}\n"
+        "    return fnv_hash((const uint8_t *) data, size);\n"
+        "}\n\n"
         "ggml_backend_reg_t ggml_backend_rpc_add_server(const char * endpoint) {\n",
+    ), (
+        "        fs::path cache_file = fs::path(cache_dir) / hash_str;\n"
+        "        std::ofstream ofs(cache_file, std::ios::binary);\n"
+        "        ofs.write((const char *)data.data(), size);\n"
+        "        LOG_INFO(\"[%s] saved to '%s'\\n\", __func__, cache_file.string().c_str());\n",
+        "        fs::path cache_file = fs::path(cache_dir) / hash_str;\n"
+        f"        // {MARKER}: written whole under a temporary name, then renamed - a layer cut short is never filed\n"
+        "        fs::path tmp_file = cache_file;\n"
+        "        tmp_file += \".tmp\";\n"
+        "        {\n"
+        "            std::ofstream ofs(tmp_file, std::ios::binary | std::ios::trunc);\n"
+        "            ofs.write((const char *)data.data(), size);\n"
+        "            ofs.close();\n"
+        "            std::error_code ec;\n"
+        "            if (ofs.good()) {\n"
+        "                fs::rename(tmp_file, cache_file, ec);\n"
+        "            }\n"
+        "            if (!ofs.good() || ec) {\n"
+        "                fs::remove(tmp_file, ec);\n"
+        "                LOG_ERROR(\"[%s] could not save '%s'\\n\", __func__, cache_file.string().c_str());\n"
+        "            } else {\n"
+        "                LOG_INFO(\"[%s] saved to '%s'\\n\", __func__, cache_file.string().c_str());\n"
+        "            }\n"
+        "        }\n",
+    ), (
+        "    data.resize(size);\n"
+        "    ifs.read((char *)data.data(), size);\n"
+        "    return true;\n"
+        "}\n",
+        "    data.resize(size);\n"
+        "    ifs.read((char *)data.data(), size);\n"
+        f"    // {MARKER}: a cached layer is used only if its bytes still hash to the name it is filed under\n"
+        "    if (!ifs || fnv_hash(data.data(), size) != hash) {\n"
+        "        LOG_ERROR(\"[%s] '%s' is damaged; removed\\n\", __func__, cache_file.string().c_str());\n"
+        "        ifs.close();\n"
+        "        fs::remove(cache_file, ec);\n"
+        "        data.clear();\n"
+        "        return false;\n"
+        "    }\n"
+        "    return true;\n"
+        "}\n",
     )],
     TRANSPORT: [(
         "#  include <netinet/tcp.h>\n",
