@@ -15,6 +15,10 @@ short (a full disk, a file-size limit, a stop mid-write) is never filed under a 
 its bytes still hash to its name; and ggml_backend_rpc_tensor_hash() is exported, so a lender can fill its cache from
 its own verified copy of the model and the head sends only hashes over the network.
 
+rpc3 (FairShard 0.3.7): layers from 1 MiB (not 10 MiB) go by hash - a 32B model's attention K/V matrices (~240 MB for
+half the model) no longer cross a slow link at every load, for one extra round trip each - and
+ggml_backend_rpc_hash_threshold() is exported, so a lender files exactly the layers a head will ask for.
+
 Every replacement must match exactly once, so a change in the pinned source fails the build instead of producing a
 half-patched library. Running it twice is a no-op.
   python scripts/ci/patch_llamacpp_rpc.py <llama-cpp-python source dir>"""
@@ -33,9 +37,14 @@ EDITS = {
         f"// {MARKER}: 1 where an endpoint may be \"unix:/path\" (a filesystem Unix socket)\n"
         "GGML_BACKEND_API int ggml_backend_rpc_unix_sockets(void);\n"
         "// the name a server's tensor cache files a layer under: FNV-1a 64 of its bytes\n"
-        "GGML_BACKEND_API uint64_t ggml_backend_rpc_tensor_hash(const void * data, size_t size);\n",
+        "GGML_BACKEND_API uint64_t ggml_backend_rpc_tensor_hash(const void * data, size_t size);\n"
+        "// layers bigger than this go by hash (a head sends the hash first; a server caches them)\n"
+        "GGML_BACKEND_API size_t ggml_backend_rpc_hash_threshold(void);\n",
     )],
     RPC: [(
+        "const size_t HASH_THRESHOLD = 10 * 1024 * 1024;\n",
+        f"const size_t HASH_THRESHOLD = 1 * 1024 * 1024;  // {MARKER}: rpc3, was 10 MiB\n",
+    ), (
         "static bool parse_endpoint(const std::string & endpoint, std::string & host, int & port) {\n",
         "static bool parse_endpoint(const std::string & endpoint, std::string & host, int & port) {\n"
         f"    // {MARKER}: \"unix:/path\" is a Unix socket (port -1); the FairShard sandbox allows no internet sockets\n"
@@ -58,6 +67,9 @@ EDITS = {
         "}\n\n"
         f"uint64_t ggml_backend_rpc_tensor_hash(const void * data, size_t size) {{  // {MARKER}\n"
         "    return fnv_hash((const uint8_t *) data, size);\n"
+        "}\n\n"
+        f"size_t ggml_backend_rpc_hash_threshold(void) {{  // {MARKER}\n"
+        "    return HASH_THRESHOLD;\n"
         "}\n\n"
         "ggml_backend_reg_t ggml_backend_rpc_add_server(const char * endpoint) {\n",
     ), (

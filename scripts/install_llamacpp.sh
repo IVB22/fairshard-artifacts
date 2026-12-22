@@ -48,7 +48,7 @@ python - "$WHEEL" <<'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 libs = [n for n in z.namelist() if "ggml-rpc" in n.rsplit("/", 1)[-1] and not n.endswith((".lib", ".h"))]
-need = (b"ggml_backend_rpc_unix_sockets", b"ggml_backend_rpc_tensor_hash")
+need = (b"ggml_backend_rpc_unix_sockets", b"ggml_backend_rpc_tensor_hash", b"ggml_backend_rpc_hash_threshold")
 if not libs or not any(all(s in z.read(n) for s in need) for n in libs):
     sys.exit(f"[llama.cpp] {sys.argv[1]} has no patched RPC library ({libs})")
 print("[llama.cpp] RPC library with Unix sockets:", ", ".join(libs))

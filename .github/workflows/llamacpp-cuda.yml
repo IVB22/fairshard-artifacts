@@ -19,7 +19,8 @@ env:
   # ADR-030: with llama.cpp RPC over Unix sockets (one model across machines). A new tag for each patch change: the
   # earlier wheels stay published unchanged for the releases that pin them. rpc2 (FairShard 0.3.5): the server's
   # tensor cache is written whole then renamed, checked by hash before use, and its hash function is exported.
-  TAG: "llama-cpp-python-0.3.38-rpc2-cuda12.8"
+  # rpc3 (FairShard 0.3.7): layers from 1 MiB go by hash (was 10 MiB); the threshold is exported.
+  TAG: "llama-cpp-python-0.3.38-rpc3-cuda12.8"
 
 jobs:
   build:
